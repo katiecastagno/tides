@@ -99,6 +99,16 @@ details.opts summary { cursor:pointer; font-weight:600; }
 @media (max-width:440px) { .tabs button { padding:8px 7px; font-size:.86rem; } }
 #panel-hr [hidden] { display:none !important; }
 #hrChart, #hrSalChart { height:300px; }
+.hrtop { display:grid; grid-template-columns:3fr 2fr; gap:12px; margin:4px 0 12px; align-items:start; }
+@media (max-width:600px) { .hrtop { grid-template-columns:1fr; } }
+#hrMap { height:240px; border-radius:8px; border:1px solid var(--border); z-index:0; }
+.hrchips { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0 8px; }
+.hrchips button { min-height:34px; padding:4px 10px; font-weight:600; font-size:.85rem; border-radius:999px; }
+.hrchips button .d { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:6px; border:2px solid currentColor; vertical-align:-1px; }
+.hrchips button[aria-pressed=false] { color:var(--muted); text-decoration:line-through; opacity:.7; }
+.hrchips button[aria-pressed=false] .d { background:transparent !important; }
+.hrall { min-height:30px; padding:3px 9px; font-size:.8rem; margin-left:4px; }
+.hrtip b { display:block; }
 .nav { display:grid; grid-template-columns:auto 1fr auto; gap:8px; align-items:center; margin:8px 0; }
 .nav h2 { margin:0; text-align:center; font-size:1.15rem; }
 
@@ -331,13 +341,22 @@ table.wx { width:100%; border-collapse:separate; border-spacing:0; font-size:.86
 
   <section id="panel-hr" class="hr-only">
     <div class="hbh">
-      <h3>Water levels <span class="sub">ft NAVD88 · provisional</span></h3>
+      <h3>Latest readings <span class="sub">provisional</span></h3>
       <div class="seg" id="hrRange"><button data-r="day">Day</button><button data-r="week">Week</button><button data-r="month">Month</button></div>
     </div>
+    <div class="hrtop" id="hrTop">
+      <div id="hrMap"></div>
+      <div>
+        <div class="k">Stations</div>
+        <div class="hrchips" id="hrChips"></div>
+        <div class="sub">Tap a station here or on the map to show or hide it. <button id="hrAll" class="hrall">Show all</button></div>
+      </div>
+    </div>
     <div id="hrNow"></div>
+    <h3 id="hrLvlHead">Water levels <span class="sub">ft NAVD88</span></h3>
     <div class="chartbox small"><div id="hrChart"></div><div id="hrChartMsg"></div></div>
     <div id="hrSalWrap">
-      <h3>Salinity <span class="sub">PPT · provisional</span></h3>
+      <h3>Salinity <span class="sub">PPT</span></h3>
       <div id="hrSalMsg"></div>
       <div class="chartbox small"><div id="hrSalChart"></div></div>
     </div>
@@ -345,6 +364,7 @@ table.wx { width:100%; border-collapse:separate; border-spacing:0; font-size:.86
     <div id="hrEmbed"></div>
     <ul class="notes">
       <li>Live, <b>provisional</b> data from the Herring River Real-time Observation Network (HeRRON) on <a href="https://www.wqdatalive.com/public/v3/820?dashboardId=328" target="_blank" rel="noopener">WQData LIVE</a>, shared by Friends of Herring River. It hasn't been reviewed or corrected and may have gaps or spikes. Cape Cod National Seashore curates the full dataset.</li>
+      <li>The <b>map</b> shows the HeRRON stations (coloured dots) and the NOAA Wellfleet tide station (grey). Your station choices are saved on this device.</li>
       <li>Dotted lines mark NOAA's <b>predicted</b> high (H) and low (L) times at Wellfleet harbor (station 8446613). NOAA doesn't publish NAVD88 predictions for Wellfleet, so only the times are compared, not the heights.</li>
       <li><b>Salinity</b> is from each station's water-quality sonde (at CNR, the upstream sensor). Mill Creek reports water level in metres, which is converted to feet. A station is flagged <b>stale</b> when its last reading is more than 2 hours old.</li>
     </ul>
@@ -1780,12 +1800,12 @@ const HERRON_PROXY = 'https://herron-proxy.kcastagno.workers.dev';
 const HERRON_DASH = 'https://www.wqdatalive.com/public/v3/820?dashboardId=328&panels%5B0%5D%5Bid%5D=7995&panels%5B0%5D%5Bparams%5D=145856%2C144804%2C144774%2C146150&panels%5B1%5D%5Bid%5D=7996&panels%5B1%5D%5Btab%5D=map';
 const HR_TZ = 'America/New_York';
 const HR_STATIONS = [ // WQData LIVE parameter ids: id = water level rel. NAVD88, sal = salinity (PPT)
-  { id: 145856, sal: 145841, name: 'CNR (Chequessett Neck Rd, upstream)', short: 'CNR', color: '--pred' },
-  { id: 146150, sal: 146135, name: 'Mill Creek', short: 'Mill Creek', color: '--w80', metres: true },
-  { id: 144804, sal: 144789, name: 'Dog Leg', short: 'Dog Leg', color: '--obs' },
-  { id: 126425, sal: 126416, name: 'High Toss', short: 'High Toss', color: '--w120' },
-  { id: 148233, sal: 148218, name: 'Duck Harbor', short: 'Duck Harbor', color: '--rise' },
-  { id: 144774, sal: 144759, name: 'Bound Brook Is. Rd.', short: 'Bound Brook', color: '--fall' },
+  { id: 145856, sal: 145841, name: 'CNR (Chequessett Neck Rd, upstream)', short: 'CNR', color: '--pred', lat: 41.931087, lon: -70.064224 },
+  { id: 146150, sal: 146135, name: 'Mill Creek', short: 'Mill Creek', color: '--w80', metres: true, lat: 41.933007, lon: -70.05762 },
+  { id: 144804, sal: 144789, name: 'Dog Leg', short: 'Dog Leg', color: '--obs', lat: 41.93977, lon: -70.05349 },
+  { id: 126425, sal: 126416, name: 'High Toss', short: 'High Toss', color: '--w120', lat: 41.944289, lon: -70.057332 },
+  { id: 148233, sal: 148218, name: 'Duck Harbor', short: 'Duck Harbor', color: '--rise', lat: 41.946987, lon: -70.05995 },
+  { id: 144774, sal: 144759, name: 'Bound Brook Is. Rd.', short: 'Bound Brook', color: '--fall', lat: 41.953743, lon: -70.056934 },
 ];
 const hrCache = new Map();
 function getHR(range) {
@@ -1814,6 +1834,44 @@ function hrEmbed(show, why) {
        <iframe src="${HERRON_DASH}" title="HeRRON dashboard on WQData LIVE" loading="lazy" style="width:100%;height:900px;border:1px solid var(--border);border-radius:8px;background:#fff"></iframe>`
     : '';
 }
+// Which stations are shown (saved per device); default all.
+const hrOn = id => !state.hrOff.includes(id);
+function hrToggle(id) {
+  state.hrOff = hrOn(id) ? state.hrOff.concat(id) : state.hrOff.filter(x => x !== id);
+  store.set('hrOff', state.hrOff);
+  renderHR();
+}
+function renderHRChips() {
+  $('hrChips').innerHTML = HR_STATIONS.map(s =>
+    `<button data-id="${s.id}" aria-pressed="${hrOn(s.id)}" style="color:var(${s.color})"><span class="d" style="background:var(${s.color})"></span><span style="color:var(--text)">${esc(s.short)}</span></button>`).join('');
+  $('hrAll').hidden = !state.hrOff.length;
+}
+let hrMap = null, hrMarkers = {};
+function renderHRMap(latest) {
+  if (!window.L) { $('hrMap').innerHTML = '<div class="loading">Map library didn\'t load.</div>'; return; }
+  if (!hrMap) {
+    hrMap = L.map('hrMap', { zoomControl: true, scrollWheelZoom: false, dragging: !L.Browser.mobile, tap: false });
+    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      { maxZoom: 18, attribution: 'Imagery &copy; Esri' }).addTo(hrMap);
+    for (const s of HR_STATIONS) {
+      const m = L.circleMarker([s.lat, s.lon], { radius: 8, weight: 2, color: '#fff' }).addTo(hrMap);
+      m.on('click', () => hrToggle(s.id));
+      hrMarkers[s.id] = m;
+    }
+    const wf = STATIONS.find(x => x.id === '8446613');
+    if (wf) L.circleMarker([wf.lat, wf.lon], { radius: 6, weight: 2, color: '#fff', fillColor: '#64748b', fillOpacity: 1 })
+      .bindTooltip('NOAA Wellfleet tide station (8446613)<br><span style="opacity:.8">source of the H/L times</span>').addTo(hrMap);
+    const pts = HR_STATIONS.map(s => [s.lat, s.lon]).concat(wf ? [[wf.lat, wf.lon]] : []);
+    hrMap.fitBounds(pts, { padding: [18, 18] });
+  } else setTimeout(() => hrMap.invalidateSize(), 0);
+  for (const s of HR_STATIONS) {
+    const on = hrOn(s.id), m = hrMarkers[s.id], v = latest && latest[s.id];
+    m.setStyle({ fillColor: cssVar(s.color), fillOpacity: on ? 1 : 0.15, opacity: on ? 1 : 0.6, radius: on ? 8 : 6 });
+    const info = v ? `${v.lvl != null ? v.lvl.toFixed(2) + ' ft NAVD88' : 'no level'} · ${v.sal != null ? v.sal.toFixed(1) + ' PPT' : 'no salinity'}${v.stale ? ' · <b>stale</b>' : ''}` : 'no recent data';
+    m.unbindTooltip().bindTooltip(`<div class="hrtip"><b>${esc(s.name)}</b>${info}<br><span style="opacity:.75">${on ? 'Click to hide' : 'Hidden · click to show'}</span></div>`);
+  }
+}
+
 let hrTok = 0;
 async function renderHR() {
   const tok = ++hrTok, range = state.hrRange;
@@ -1821,11 +1879,12 @@ async function renderHR() {
   const msg = $('hrChartMsg'), chart = $('hrChart');
   if (!HERRON_PROXY) {
     $('hrNow').innerHTML = ''; $('hrNote').textContent = ''; msg.innerHTML = '';
-    $('hrChart').parentElement.hidden = true; $('hrRange').hidden = true; $('hrSalWrap').hidden = true;
+    $('hrChart').parentElement.hidden = true; $('hrLvlHead').hidden = true; $('hrRange').hidden = true; $('hrSalWrap').hidden = true; $('hrTop').hidden = true;
     hrEmbed(true, 'The live water-level and salinity charts need the HeRRON proxy URL set in the page (HERRON_PROXY).');
     return;
   }
-  $('hrChart').parentElement.hidden = false; $('hrRange').hidden = false; $('hrSalWrap').hidden = false;
+  $('hrChart').parentElement.hidden = false; $('hrLvlHead').hidden = false; $('hrRange').hidden = false; $('hrSalWrap').hidden = false; $('hrTop').hidden = false;
+  renderHRChips();
   msg.innerHTML = '<div class="loading">Loading Herring River data…</div>';
   const nowMs = Date.now(), spanMs = { day: 1, week: 7, month: 30 }[range] * 86400000;
   const wf = STATIONS.find(s => s.id === '8446613');
@@ -1838,7 +1897,7 @@ async function renderHR() {
     if (tok !== hrTok) return;
     msg.innerHTML = ''; $('hrNow').innerHTML = ''; $('hrNote').textContent = '';
     if (window.Plotly) { Plotly.purge(chart); Plotly.purge($('hrSalChart')); }
-    $('hrChart').parentElement.hidden = true; $('hrSalWrap').hidden = true;
+    $('hrChart').parentElement.hidden = true; $('hrLvlHead').hidden = true; $('hrSalWrap').hidden = true; $('hrTop').hidden = true;
     hrEmbed(true, `Couldn't load HeRRON data through the proxy (${esc(err.message || err)}).`);
     return;
   }
@@ -1848,7 +1907,14 @@ async function renderHR() {
 
   // Latest reading per station: level with its 30-min trend, salinity, and a stale flag.
   const whenTxt = ms => { const t = isoLocal(ms, HR_TZ); return (t.slice(0, 10) === today ? '' : `${WD[weekday(t.slice(0, 10))]} ${+t.slice(8, 10)} `) + fmtShort(t); };
-  const rows = series.map(s => {
+  const latest = {};
+  for (const x of series) {
+    const l = x.pts[x.pts.length - 1], ls = x.sal[x.sal.length - 1], lm = Math.max(l ? l.ms : 0, ls ? ls.ms : 0);
+    latest[x.id] = lm ? { lvl: l ? l.v : null, sal: ls ? ls.v : null, stale: nowMs - lm > 2 * 3600000 } : null;
+  }
+  renderHRMap(latest);
+  const shown = series.filter(x => hrOn(x.id));
+  const rows = shown.map(s => {
     const last = s.pts[s.pts.length - 1], lastS = s.sal[s.sal.length - 1];
     const dot = `<td style="text-align:left"><span style="color:var(${s.color})">●</span> ${esc(s.name)}</td>`;
     if (!last && !lastS) return `<tr class="past">${dot}<td class="muted" colspan="4">no data in this period</td></tr>`;
@@ -1864,12 +1930,12 @@ async function renderHR() {
     const lastMs = Math.max(last ? last.ms : 0, lastS ? lastS.ms : 0), stale = nowMs - lastMs > 2 * 3600000;
     return `<tr${stale ? ' class="past"' : ''}>${dot}${lvl}${sal}<td>${whenTxt(lastMs)}${stale ? ' <b style="color:var(--cau)">stale</b>' : ''}</td></tr>`;
   });
-  $('hrNow').innerHTML = `<table class="wx"><thead><tr><th style="text-align:left">Station</th><th>Level<br>ft NAVD88</th><th>Trend<br>30 min</th><th>Salinity<br>PPT</th><th>Last reading</th></tr></thead><tbody>${rows.join('')}</tbody></table>`;
+  $('hrNow').innerHTML = `<table class="wx"><thead><tr><th style="text-align:left">Station</th><th>Level<br>ft NAVD88</th><th>Trend<br>30 min</th><th>Salinity<br>PPT</th><th>Last reading</th></tr></thead><tbody>${rows.join('') || '<tr><td colspan="5" class="muted">No stations selected. Tap a station above to show it.</td></tr>'}</tbody></table>`;
   const noSal = series.some(x => x.pts.length) && !series.some(x => x.sal.length);
 
   if (!window.Plotly) { msg.innerHTML = '<div class="err">The chart library didn\'t load.</div>'; return; }
   const x0ms = nowMs - spanMs;
-  const traces = series.filter(s => s.pts.length).map(s => ({
+  const traces = shown.filter(s => s.pts.length).map(s => ({
     x: s.pts.map(p => isoLocal(p.ms, HR_TZ)), y: s.pts.map(p => +p.v.toFixed(3)), mode: 'lines', name: s.short,
     line: { color: cssVar(s.color), width: s.id === 145856 ? 2.5 : 1.6 },
     hovertemplate: `${s.short}: %{y:.2f} ft<extra></extra>`,
@@ -1894,14 +1960,14 @@ async function renderHR() {
   }, { displayModeBar: false, responsive: true });
 
   // Salinity chart, same time axis and NOAA high/low markers.
-  const salTraces = series.filter(s => s.sal.length).map(s => ({
+  const salTraces = shown.filter(s => s.sal.length).map(s => ({
     x: s.sal.map(p => isoLocal(p.ms, HR_TZ)), y: s.sal.map(p => +p.v.toFixed(2)), mode: 'lines', name: s.short,
     line: { color: cssVar(s.color), width: s.id === 145856 ? 2.5 : 1.6 },
     hovertemplate: `${s.short}: %{y:.1f} PPT<extra></extra>`,
   }));
   $('hrSalMsg').innerHTML = noSal
     ? '<div class="obsw">No salinity came back from the proxy. Redeploy the Worker with the latest herron-proxy.js, which allows the salinity sensors.</div>'
-    : salTraces.length ? '' : '<div class="loading">No salinity data in this period.</div>';
+    : salTraces.length || !shown.length ? '' : '<div class="loading">No salinity data for the selected stations in this period.</div>';
   Plotly.react($('hrSalChart'), salTraces, {
     paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)',
     font: { color: cssVar('--text'), family: 'system-ui, -apple-system, sans-serif' },
@@ -1997,6 +2063,7 @@ function init() {
   state.tideF = store.get('tideF', 'any') === 'low' ? 'low' : 'any';
   state.tab = 'month';
   state.hrRange = ['day', 'week', 'month'].includes(store.get('hrRange', 'day')) ? store.get('hrRange', 'day') : 'day';
+  state.hrOff = (Array.isArray(store.get('hrOff', [])) ? store.get('hrOff', []) : []).map(Number).filter(id => HR_STATIONS.some(s => s.id === id));
   const t = stationNow(station().tz).date;
   [state.y, state.m] = parseIso(t);
   state.day = t;
@@ -2031,6 +2098,8 @@ function init() {
     const b = e.target.closest('button[data-r]'); if (!b) return;
     state.hrRange = b.dataset.r; store.set('hrRange', state.hrRange); renderHR();
   };
+  $('hrChips').onclick = e => { const b = e.target.closest('button[data-id]'); if (b) hrToggle(+b.dataset.id); };
+  $('hrAll').onclick = () => { state.hrOff = []; store.set('hrOff', []); renderHR(); };
   // HeRRON reports every 6 minutes; refresh while the tab is open.
   setInterval(() => { if (state.mode === 'hr' && !document.hidden) renderHR(); }, 6 * 60000);
 
