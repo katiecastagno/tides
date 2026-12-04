@@ -101,6 +101,10 @@ details.opts summary { cursor:pointer; font-weight:600; }
 @media (max-width:440px) { .tabs button { padding:8px 7px; font-size:.86rem; } }
 #panel-hr [hidden] { display:none !important; }
 #hrChart, #hrSalChart { height:300px; }
+.hryear { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:10px 0 4px; }
+.hryear select { min-height:40px; flex:0 1 auto; }
+.hryear button:disabled { opacity:.4; cursor:default; }
+.hryear .seg { margin-top:0; }
 .hrtop { display:grid; grid-template-columns:3fr 2fr; gap:12px; margin:4px 0 12px; align-items:start; }
 @media (max-width:600px) { .hrtop { grid-template-columns:1fr; } }
 #hrMap { height:240px; border-radius:8px; border:1px solid var(--border); z-index:0; }
@@ -357,10 +361,28 @@ table.wx { width:100%; border-collapse:separate; border-spacing:0; font-size:.86
       </div>
     </div>
     <div id="hrNow"></div>
+    <div class="hryear" id="hrYearNav" hidden>
+      <button id="hrPrevM" aria-label="Previous month">◀</button>
+      <select id="hrMonthSel" aria-label="Month"></select>
+      <button id="hrNextM" aria-label="Next month">▶</button>
+      <div class="seg" id="hrAgg"><button data-a="dailyhl">Daily high/low</button><button data-a="daily">Daily average</button><button data-a="hourly">Hourly</button></div>
+    </div>
+    <details class="card limbox" id="hrOpts">
+      <summary>⚙️ Chart options</summary>
+      <label class="chk"><input type="checkbox" id="hrClean"> Hide obvious sensor errors (water level beyond ±10 ft, salinity outside 0–45 PPT)</label>
+      <div class="limgrid">
+        <label class="lim"><span>Water level min</span><span class="limin"><input type="number" inputmode="decimal" step="0.5" data-ax="lvlMin" placeholder="auto"><span class="sub">ft</span></span></label>
+        <label class="lim"><span>Water level max</span><span class="limin"><input type="number" inputmode="decimal" step="0.5" data-ax="lvlMax" placeholder="auto"><span class="sub">ft</span></span></label>
+        <label class="lim"><span>Salinity min</span><span class="limin"><input type="number" inputmode="decimal" step="1" data-ax="salMin" placeholder="auto"><span class="sub">PPT</span></span></label>
+        <label class="lim"><span>Salinity max</span><span class="limin"><input type="number" inputmode="decimal" step="1" data-ax="salMax" placeholder="auto"><span class="sub">PPT</span></span></label>
+      </div>
+      <div class="sub">Leave a box blank for automatic. On a computer you can also drag across either chart to zoom into a stretch of time (both charts follow), and double-click to zoom back out. Saved on this device.</div>
+      <button id="hrAxReset">Reset chart options</button>
+    </details>
     <h3 id="hrLvlHead">Water levels <span class="sub">ft NAVD88</span></h3>
     <div class="chartbox small"><div id="hrChart"></div><div id="hrChartMsg"></div></div>
     <div id="hrSalWrap">
-      <h3>Salinity <span class="sub">PPT</span></h3>
+      <h3 id="hrSalHead">Salinity <span class="sub">PPT</span></h3>
       <div id="hrSalMsg"></div>
       <div class="chartbox small"><div id="hrSalChart"></div></div>
     </div>
@@ -368,7 +390,8 @@ table.wx { width:100%; border-collapse:separate; border-spacing:0; font-size:.86
     <div id="hrEmbed"></div>
     <ul class="notes">
       <li>Live, <b>provisional</b> data from the Herring River Real-time Observation Network (HeRRON) on <a href="https://www.wqdatalive.com/public/v3/820?dashboardId=328" target="_blank" rel="noopener">WQData LIVE</a>, shared by Friends of Herring River. It hasn't been reviewed or corrected and may have gaps or spikes. Cape Cod National Seashore curates the full dataset.</li>
-      <li><b>Year</b> loads everything WQData LIVE has for the past 12 months (the stations started reporting between April and August 2026). It's a big download, and the charts show hourly averages to keep them quick. The table still shows the latest raw readings.</li>
+      <li><b>Year</b> loads everything WQData LIVE has for the past 12 months (the stations started reporting between April and August 2026). It's a big download (it stays loaded for 30 minutes). The whole year can be shown as daily high/low, daily averages or hourly averages. Use ◀ ▶ or the month menu to step through it a month at a time at full 6-minute detail. The table always shows the latest raw readings.</li>
+      <li><b>Hide obvious sensor errors</b> (on by default) drops readings that can't be real, such as the ~33 ft Dog Leg spike in June or salinity above 45 PPT. Lines break where data are missing instead of joining across the gap.</li>
       <li>The <b>map</b> shows the HeRRON stations (coloured dots) and the NOAA Wellfleet tide station (grey). Your station choices are saved on this device.</li>
       <li><b>Water-level gauge:</b> Radar (the default) needs no barometric correction and is the most accurate. Pressure gauges can drift with air pressure. Both types are referenced to NAVD88. CNR, Mill Creek and Dog Leg have radar only, High Toss has pressure only, and Duck Harbor and Bound Brook have both. "Both" draws pressure as dotted lines for comparison.</li>
       <li>Dotted lines mark NOAA's <b>predicted</b> high (H) and low (L) times at Wellfleet harbor (station 8446613). NOAA doesn't publish NAVD88 predictions for Wellfleet, so only the times are compared, not the heights.</li>
@@ -1832,6 +1855,43 @@ function hrLocal(ms) {
   if (off === undefined) { off = tsMs(isoLocal(h * 3600000, HR_TZ)) - h * 3600000; hrOffCache.set(h, off); }
   return msToStr(ms + off);
 }
+// Local "YYYY-MM-DD HH:MM" (station time) → real epoch ms.
+function hrLocalToMs(str) {
+  let g = tsMs(str);
+  for (let i = 0; i < 2; i++) g = tsMs(str) - (tsMs(isoLocal(g, HR_TZ)) - g);
+  return g;
+}
+function dailyMeans(pts) {
+  const out = []; let key = null, sum = 0, n = 0, msSum = 0;
+  for (const p of pts) {
+    const k = hrLocal(p.ms).slice(0, 10);
+    if (k !== key) { if (n) out.push({ ms: msSum / n, v: sum / n }); key = k; sum = 0; n = 0; msSum = 0; }
+    sum += p.v; msSum += p.ms; n++;
+  }
+  if (n) out.push({ ms: msSum / n, v: sum / n });
+  return out;
+}
+function dailyHiLo(pts) {
+  const hi = [], lo = []; let key = null, mx = -Infinity, mn = Infinity, msSum = 0, n = 0;
+  const flush = () => { if (n) { const ms = msSum / n; hi.push({ ms, v: mx }); lo.push({ ms, v: mn }); } };
+  for (const p of pts) {
+    const k = hrLocal(p.ms).slice(0, 10);
+    if (k !== key) { flush(); key = k; mx = -Infinity; mn = Infinity; msSum = 0; n = 0; }
+    if (p.v > mx) mx = p.v; if (p.v < mn) mn = p.v; msSum += p.ms; n++;
+  }
+  flush();
+  return { hi, lo };
+}
+// Insert a break wherever readings are missing for longer than maxGap, so lines don't bridge gaps.
+function breakGaps(pts, maxGap) {
+  const out = [];
+  for (let i = 0; i < pts.length; i++) {
+    if (i && pts[i].ms - pts[i - 1].ms > maxGap) out.push({ ms: (pts[i].ms + pts[i - 1].ms) / 2, v: null });
+    out.push(pts[i]);
+  }
+  return out;
+}
+const HR_LIMITS = { lvl: [-10, 10], sal: [0, 45] }; // readings outside these are treated as sensor errors
 function getHR(range) {
   const hit = hrCache.get(range);
   if (hit && Date.now() - hit.at < (range === 'year' ? 30 : 5) * 60000) return hit.p; // a year is ~8 MB, so keep it longer
@@ -1843,13 +1903,12 @@ function getHR(range) {
       const byId = {};
       for (const g of j.graphData || []) byId[g.paramId] = g;
       const clean = (g, k = 1) => g ? g.data.filter(d => d[1] != null && isFinite(d[1])).map(d => ({ ms: d[0], v: d[1] * k })) : [];
-      const chart = a => range === 'year' ? hourlyMeans(a) : a;
-      // Each gauge: lt = raw recent readings for the table; pts = chart series (hourly means for a year).
-      const gauge = id => { const g = byId[id], a = clean(g, g && g.unit === 'm' ? 3.28084 : 1); return { lt: a.slice(-40), pts: chart(a) }; };
+      // Each gauge: lt = recent readings for the table; raw = every reading (views are made at render time).
+      const gauge = id => { const g = byId[id], a = clean(g, g && g.unit === 'm' ? 3.28084 : 1); return { lt: a.slice(-40), raw: a }; };
       return HR_STATIONS.map(s => {
         const sa = clean(byId[s.sal]);
         return Object.assign({}, s, { g: { radar: s.r ? gauge(s.r) : null, pressure: s.p ? gauge(s.p) : null },
-          ls: sa.slice(-40), sal: chart(sa) });
+          ls: sa.slice(-40), salRaw: sa });
       });
     });
   hrCache.set(range, { at: Date.now(), p });
@@ -1907,6 +1966,27 @@ function renderHRMap(latest) {
   }
 }
 
+// Zooming one chart's time axis zooms the other to match.
+function hrSyncZoom(a, b, full) {
+  a._hrFull = b._hrFull = full;
+  const link = (src, dst) => {
+    if (src._hrLinked || !src.on) return;
+    src._hrLinked = true;
+    src.on('plotly_relayout', ev => {
+      if (src._hrBusy) return;
+      let r = null;
+      if (ev['xaxis.range[0]'] !== undefined) r = [ev['xaxis.range[0]'], ev['xaxis.range[1]']];
+      else if (ev['xaxis.range']) r = ev['xaxis.range'];
+      else if (ev['xaxis.autorange']) r = src._hrFull;
+      if (!r) return;
+      if (ev['xaxis.autorange']) { src._hrBusy = true; Promise.resolve(Plotly.relayout(src, { 'xaxis.range': r })).finally(() => { src._hrBusy = false; }); }
+      dst._hrBusy = true;
+      Promise.resolve(Plotly.relayout(dst, { 'xaxis.range': r })).finally(() => { dst._hrBusy = false; });
+    });
+  };
+  link(a, b); link(b, a);
+}
+
 let hrTok = 0;
 async function renderHR() {
   const tok = ++hrTok, range = state.hrRange;
@@ -1929,7 +2009,8 @@ async function renderHR() {
   let series, hilo = [];
   try {
     [series, hilo] = await Promise.all([getHR(range),
-      wf && range !== 'year' ? getHilo(wf.id, addDays(today, -days - 1), addDays(today, 1)).catch(() => []) : []]); // no H/L lines on a year
+      !wf ? [] : range !== 'year' ? getHilo(wf.id, addDays(today, -days - 1), addDays(today, 1)).catch(() => [])
+        : state.hrMonth ? getHilo(wf.id, state.hrMonth + '-01', addDays(state.hrMonth + '-01', 32)).catch(() => []) : []]); // no H/L lines on a whole year
   } catch (err) {
     if (tok !== hrTok) return;
     msg.innerHTML = ''; $('hrNow').innerHTML = ''; $('hrNote').textContent = '';
@@ -1972,58 +2053,102 @@ async function renderHR() {
     return `<tr${stale ? ' class="past"' : ''}>${dot}${lvl}${sal}<td>${whenTxt(lastMs)}${stale ? ' <b style="color:var(--cau)">stale</b>' : ''}</td></tr>`;
   });
   $('hrNow').innerHTML = `<table class="wx"><thead><tr><th style="text-align:left">Station</th><th>Level<br>ft NAVD88</th><th>Trend<br>30 min</th><th>Salinity<br>PPT</th><th>Last reading</th></tr></thead><tbody>${rows.join('') || '<tr><td colspan="5" class="muted">No stations selected. Tap a station above to show it.</td></tr>'}</tbody></table>`;
-  const noSal = series.some(x => ['radar', 'pressure'].some(k => x.g[k] && x.g[k].pts.length)) && !series.some(x => x.sal.length);
+  const noSal = series.some(x => ['radar', 'pressure'].some(k => x.g[k] && x.g[k].raw.length)) && !series.some(x => x.salRaw.length);
 
   if (!window.Plotly) { msg.innerHTML = '<div class="err">The chart library didn\'t load.</div>'; return; }
-  const x0ms = nowMs - spanMs;
-  const both = state.hrGauge === 'both';
-  const traces = shown.flatMap(s => hrGauges(s).filter(g => g.pts.length).map(g => {
-    const name = s.short + (both && g.kind === 'pressure' ? ' (P)' : '');
-    return { x: g.pts.map(p => hrLocal(p.ms)), y: g.pts.map(p => +p.v.toFixed(3)), mode: 'lines', name,
-      line: { color: cssVar(s.color), width: s.id === 145856 ? 2.5 : 1.6, dash: both && g.kind === 'pressure' ? 'dot' : 'solid' },
-      hovertemplate: `${name}: %{y:.2f} ft<extra></extra>` };
+
+  // ---- Time window and how much to aggregate.
+  const allRaw = series.flatMap(x => [x.g.radar && x.g.radar.raw, x.g.pressure && x.g.pressure.raw, x.salRaw]).filter(a => a && a.length);
+  const firstMs = Math.min(nowMs, ...allRaw.map(a => a[0].ms));
+  let t0 = nowMs - spanMs, t1 = nowMs, agg = 'raw';
+  const yearNav = $('hrYearNav');
+  yearNav.hidden = range !== 'year';
+  if (range === 'year') {
+    // Month list from the first month with data to this month.
+    const months = [];
+    for (let m = hrLocal(Math.max(firstMs, nowMs - spanMs)).slice(0, 7); m <= today.slice(0, 7); m = addDays(m + '-01', 32).slice(0, 7)) months.push(m);
+    if (state.hrMonth && !months.includes(state.hrMonth)) state.hrMonth = null;
+    $('hrMonthSel').innerHTML = '<option value="">Whole year</option>' +
+      months.map(m => `<option value="${m}">${MONTHS[+m.slice(5) - 1]} ${m.slice(0, 4)}</option>`).join('');
+    $('hrMonthSel').value = state.hrMonth || '';
+    const i = state.hrMonth ? months.indexOf(state.hrMonth) : -1;
+    $('hrPrevM').disabled = i === 0;
+    $('hrNextM').disabled = i === -1;
+    $('hrPrevM').title = i === -1 ? 'Last month' : 'Previous month';
+    $('hrAgg').hidden = !!state.hrMonth;
+    for (const b of $('hrAgg').querySelectorAll('button')) b.setAttribute('aria-pressed', b.dataset.a === state.hrAgg);
+    if (state.hrMonth) {
+      t0 = hrLocalToMs(state.hrMonth + '-01 00:00');
+      t1 = Math.min(nowMs, hrLocalToMs(addDays(state.hrMonth + '-01', 32).slice(0, 7) + '-01 00:00'));
+    } else { t0 = Math.max(t0, firstMs); agg = state.hrAgg; }
+  }
+  const gapMs = { raw: 2 * 3600000, hourly: 3 * 3600000, daily: 3 * 86400000, dailyhl: 3 * 86400000 }[agg];
+  // Returns one or two parts per series: [{part:'', pts}] or, for daily high/low, high and low lines.
+  const view = (raw, kind) => {
+    let a = raw.filter(p => p.ms >= t0 && p.ms <= t1);
+    if (state.hrClean) { const [lo, hi] = HR_LIMITS[kind]; a = a.filter(p => p.v >= lo && p.v <= hi); }
+    if (agg === 'dailyhl') { const d = dailyHiLo(a); return [{ part: 'high', pts: breakGaps(d.hi, gapMs) }, { part: 'low', pts: breakGaps(d.lo, gapMs) }]; }
+    if (agg === 'hourly') a = hourlyMeans(a); else if (agg === 'daily') a = dailyMeans(a);
+    return [{ part: '', pts: breakGaps(a, gapMs) }];
+  };
+  const xs = a => a.map(p => hrLocal(p.ms)), ys = (a, d) => a.map(p => p.v == null ? null : +p.v.toFixed(d));
+  const aggTxt = { raw: '', hourly: ' · hourly averages', daily: ' · daily averages', dailyhl: ' · daily high (solid) and low (faint)' }[agg];
+  const mkTraces = (s, parts, baseName, unit, dec, dash) => parts.filter(x => x.pts.some(p => p.v != null)).map((x, i) => ({
+    x: xs(x.pts), y: ys(x.pts, dec), mode: 'lines', name: baseName, legendgroup: baseName, showlegend: i === 0,
+    opacity: x.part === 'low' ? 0.5 : 1,
+    line: { color: cssVar(s.color), width: x.part === 'low' ? 1.2 : s.id === 145856 ? 2.5 : 1.6, dash },
+    hovertemplate: `${baseName}${x.part ? ' ' + x.part : ''}: %{y:.${dec === 3 ? 2 : 1}f} ${unit}<extra></extra>`,
   }));
-  $('hrChartMsg').innerHTML = !traces.length && shown.length ? `<div class="loading">No ${hrKinds().join(' or ')} water-level data for the selected stations.</div>` : '';
+
+  // ---- Traces.
+  const both = state.hrGauge === 'both';
+  const traces = shown.flatMap(s => hrGauges(s).flatMap(g =>
+    mkTraces(s, view(g.raw, 'lvl'), s.short + (both && g.kind === 'pressure' ? ' (P)' : ''), 'ft', 3, both && g.kind === 'pressure' ? 'dot' : 'solid')));
+  const salTraces = shown.flatMap(s => mkTraces(s, view(s.salRaw, 'sal'), s.short, 'PPT', 2, 'solid'));
+  $('hrChartMsg').innerHTML = !traces.length && shown.length ? `<div class="loading">No ${hrKinds().join(' or ')} water-level data for the selected stations in this period.</div>` : '';
+  $('hrSalMsg').innerHTML = noSal
+    ? '<div class="obsw">No salinity came back from the proxy. Redeploy the Worker with the latest herron-proxy.js, which allows the salinity sensors.</div>'
+    : salTraces.length || !shown.length ? '' : '<div class="loading">No salinity data for the selected stations in this period.</div>';
+  if (aggTxt) { $('hrLvlHead').insertAdjacentHTML('beforeend', `<span class="sub">${aggTxt}</span>`); }
+  $('hrSalHead').innerHTML = `Salinity <span class="sub">PPT${aggTxt}</span>`;
+
+  // ---- NOAA Wellfleet high/low markers.
+  const x0 = hrLocal(t0), x1 = hrLocal(t1);
   const shapes = [], annotations = [];
-  const firstMs = Math.min(...series.flatMap(x => [x.g.radar && x.g.radar.pts[0], x.g.pressure && x.g.pressure.pts[0], x.sal[0]]).filter(Boolean).map(p => p.ms), nowMs);
-  const x0 = isoLocal(range === 'year' ? Math.max(x0ms, firstMs) : x0ms, HR_TZ), x1 = isoLocal(nowMs, HR_TZ);
   for (const p of hilo) {
     if (p.t < x0 || p.t > x1) continue;
     shapes.push({ type: 'line', xref: 'x', yref: 'paper', x0: p.t, x1: p.t, y0: 0, y1: 1,
       line: { color: cssVar(isHigh(p) ? '--pred' : '--muted'), width: 1, dash: 'dot' } });
-    if (range !== 'month') annotations.push({ x: p.t, y: 1, xref: 'x', yref: 'paper', yanchor: 'bottom', showarrow: false,
+    if (t1 - t0 <= 8 * 86400000) annotations.push({ x: p.t, y: 1, xref: 'x', yref: 'paper', yanchor: 'bottom', showarrow: false,
       text: isHigh(p) ? 'H' : 'L', font: { size: 10, color: cssVar('--muted') } });
   }
-  Plotly.react(chart, traces, {
-    paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)',
-    font: { color: cssVar('--text'), family: 'system-ui, -apple-system, sans-serif' },
-    margin: { l: 44, r: 10, t: 28, b: 36 }, height: 300,
-    xaxis: { range: [x0, x1], tickformat: range === 'day' ? '%-I %p' : range === 'year' ? '%b %Y' : '%b %-d', gridcolor: cssVar('--border'), fixedrange: true },
-    yaxis: { title: { text: 'ft NAVD88' }, gridcolor: cssVar('--border'), zerolinecolor: cssVar('--muted'), fixedrange: true },
-    legend: { orientation: 'h', x: 0, y: -0.18 },
-    hovermode: 'x unified', shapes, annotations,
-  }, { displayModeBar: false, responsive: true });
 
-  // Salinity chart, same time axis and NOAA high/low markers.
-  const salTraces = shown.filter(s => s.sal.length).map(s => ({
-    x: s.sal.map(p => hrLocal(p.ms)), y: s.sal.map(p => +p.v.toFixed(2)), mode: 'lines', name: s.short,
-    line: { color: cssVar(s.color), width: s.id === 145856 ? 2.5 : 1.6 },
-    hovertemplate: `${s.short}: %{y:.1f} PPT<extra></extra>`,
-  }));
-  $('hrSalMsg').innerHTML = noSal
-    ? '<div class="obsw">No salinity came back from the proxy. Redeploy the Worker with the latest herron-proxy.js, which allows the salinity sensors.</div>'
-    : salTraces.length || !shown.length ? '' : '<div class="loading">No salinity data for the selected stations in this period.</div>';
-  Plotly.react($('hrSalChart'), salTraces, {
+  // ---- Axes: optional fixed y limits; x zoom by dragging on devices with a mouse.
+  const yRange = (trs, mn, mx, zeroFloor) => {
+    if (mn == null && mx == null) return { autorange: true };
+    const vals = trs.flatMap(t => t.y).filter(v => v != null);
+    const lo = vals.length ? Math.min(...vals) : 0, hi = vals.length ? Math.max(...vals) : 1, pad = (hi - lo) * 0.05 || 0.5;
+    return { range: [mn != null ? mn : (zeroFloor ? Math.max(0, lo - pad) : lo - pad), mx != null ? mx : hi + pad], autorange: false };
+  };
+  const canZoom = !(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+  const tick = t1 - t0 <= 1.5 * 86400000 ? '%-I %p' : t1 - t0 <= 45 * 86400000 ? '%b %-d' : '%b %Y';
+  const uirev = [range, state.hrMonth, agg].join('|');
+  const layout = (yTitle, yr, ann) => ({
     paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)',
     font: { color: cssVar('--text'), family: 'system-ui, -apple-system, sans-serif' },
-    margin: { l: 44, r: 10, t: 28, b: 36 }, height: 300,
-    xaxis: { range: [x0, x1], tickformat: range === 'day' ? '%-I %p' : range === 'year' ? '%b %Y' : '%b %-d', gridcolor: cssVar('--border'), fixedrange: true },
-    yaxis: { title: { text: 'PPT' }, rangemode: 'tozero', gridcolor: cssVar('--border'), fixedrange: true },
-    legend: { orientation: 'h', x: 0, y: -0.18 },
-    hovermode: 'x unified', shapes, annotations,
-  }, { displayModeBar: false, responsive: true });
-  const nextH = hilo.find(p => isHigh(p) && p.t > x1);
-  $('hrNote').innerHTML = `Updated ${fmtShort(x1)} · data every 6 min, refreshed while this tab is open${nextH ? ` · next Wellfleet high (NOAA) ${fmtShort(nextH.t)}${nextH.t.slice(0, 10) !== today ? ' ' + WD[weekday(nextH.t.slice(0, 10))] : ''}` : ''} · <a href="${HERRON_DASH}" target="_blank" rel="noopener">full HeRRON dashboard</a>`;
+    margin: { l: 48, r: 10, t: 28, b: 36 }, height: 300, uirevision: uirev,
+    xaxis: { range: [x0, x1], tickformat: tick, gridcolor: cssVar('--border'), fixedrange: !canZoom },
+    yaxis: Object.assign({ title: { text: yTitle }, gridcolor: cssVar('--border'), zerolinecolor: cssVar('--muted'), fixedrange: true }, yr),
+    legend: { orientation: 'h', x: 0, y: -0.18 }, dragmode: canZoom ? 'zoom' : false,
+    hovermode: 'x unified', shapes, annotations: ann,
+  });
+  const ax = state.hrAxes;
+  Plotly.react(chart, traces, layout('ft NAVD88', yRange(traces, ax.lvlMin, ax.lvlMax, false), annotations), { displayModeBar: false, responsive: true });
+  Plotly.react($('hrSalChart'), salTraces, layout('PPT', yRange(salTraces, ax.salMin, ax.salMax, true), annotations), { displayModeBar: false, responsive: true });
+  hrSyncZoom(chart, $('hrSalChart'), [x0, x1]);
+
+  const nextH = range !== 'year' && hilo.find(p => isHigh(p) && p.t > x1);
+  $('hrNote').innerHTML = `Updated ${fmtShort(hrLocal(nowMs))}${state.hrClean ? ' · obvious sensor errors hidden' : ''}${canZoom ? ' · drag across a chart to zoom in, double-click to zoom out' : ''}${nextH ? ` · next Wellfleet high (NOAA) ${fmtShort(nextH.t)}${nextH.t.slice(0, 10) !== today ? ' ' + WD[weekday(nextH.t.slice(0, 10))] : ''}` : ''} · <a href="${HERRON_DASH}" target="_blank" rel="noopener">full HeRRON dashboard</a>`;
 }
 
 // Night shading plus separate (tinted) civil-twilight bands, for both graphs.
@@ -2109,6 +2234,10 @@ function init() {
   state.tab = 'month';
   state.hrRange = ['day', 'week', 'month', 'year'].includes(store.get('hrRange', 'day')) ? store.get('hrRange', 'day') : 'day';
   state.hrGauge = ['radar', 'pressure', 'both'].includes(store.get('hrGauge', 'radar')) ? store.get('hrGauge', 'radar') : 'radar';
+  state.hrMonth = null;
+  state.hrAgg = ['dailyhl', 'daily', 'hourly'].includes(store.get('hrAgg', 'dailyhl')) ? store.get('hrAgg', 'dailyhl') : 'dailyhl';
+  state.hrClean = store.get('hrClean', true) !== false;
+  state.hrAxes = Object.assign({}, store.get('hrAxes', {}) || {});
   state.hrOff = (Array.isArray(store.get('hrOff', [])) ? store.get('hrOff', []) : []).map(Number).filter(id => HR_STATIONS.some(s => s.id === id));
   const t = stationNow(station().tz).date;
   [state.y, state.m] = parseIso(t);
@@ -2146,6 +2275,26 @@ function init() {
   };
   $('hrChips').onclick = e => { const b = e.target.closest('button[data-id]'); if (b) hrToggle(+b.dataset.id); };
   $('hrGauge').onclick = e => { const b = e.target.closest('button[data-g]'); if (!b) return; state.hrGauge = b.dataset.g; store.set('hrGauge', state.hrGauge); renderHR(); };
+  // Year view: step through months, or pick one; whole-year aggregation.
+  const hrMonths = () => [...$('hrMonthSel').options].map(o => o.value).filter(Boolean);
+  $('hrMonthSel').onchange = e => { state.hrMonth = e.target.value || null; renderHR(); };
+  $('hrPrevM').onclick = () => { const ms = hrMonths(), i = state.hrMonth ? ms.indexOf(state.hrMonth) : ms.length; if (i > 0) { state.hrMonth = ms[i - 1]; renderHR(); } };
+  $('hrNextM').onclick = () => { const ms = hrMonths(), i = ms.indexOf(state.hrMonth); if (i >= 0) { state.hrMonth = i < ms.length - 1 ? ms[i + 1] : null; renderHR(); } };
+  $('hrAgg').onclick = e => { const b = e.target.closest('button[data-a]'); if (!b) return; state.hrAgg = b.dataset.a; store.set('hrAgg', state.hrAgg); renderHR(); };
+  // Chart options.
+  const syncHROpts = () => {
+    $('hrClean').checked = state.hrClean;
+    for (const inp of $('hrOpts').querySelectorAll('input[data-ax]')) inp.value = state.hrAxes[inp.dataset.ax] != null ? state.hrAxes[inp.dataset.ax] : '';
+  };
+  syncHROpts();
+  $('hrClean').onchange = e => { state.hrClean = e.target.checked; store.set('hrClean', state.hrClean); renderHR(); };
+  $('hrOpts').addEventListener('change', e => {
+    const inp = e.target.closest('input[data-ax]'); if (!inp) return;
+    const v = parseFloat(inp.value);
+    if (inp.value.trim() === '' || !isFinite(v)) { delete state.hrAxes[inp.dataset.ax]; inp.value = ''; } else state.hrAxes[inp.dataset.ax] = v;
+    store.set('hrAxes', state.hrAxes); renderHR();
+  });
+  $('hrAxReset').onclick = () => { state.hrClean = true; state.hrAxes = {}; store.set('hrClean', true); store.set('hrAxes', {}); syncHROpts(); renderHR(); };
   $('hrAll').onclick = () => { state.hrOff = []; store.set('hrOff', []); renderHR(); };
   // HeRRON reports every 6 minutes; refresh while the tab is open.
   setInterval(() => { if (state.mode === 'hr' && !document.hidden) renderHR(); }, 6 * 60000);
