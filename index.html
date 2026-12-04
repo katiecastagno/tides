@@ -24,6 +24,7 @@
   --go:#15803d; --go-bg:rgba(21,128,61,.14); --cau:#b45309; --cau-bg:rgba(217,119,6,.18);
   --nogo:#b91c1c; --nogo-bg:rgba(185,28,28,.13); --w80:#0d9488; --w120:#7c3aed; --tidefill:rgba(0,119,182,.10);
   --tw:#a21caf; --tw-bg:rgba(162,28,175,.12); --twshade:rgba(162,28,175,.08);
+  --hr-dh:#db2777;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -37,6 +38,7 @@
     --go:#4ade80; --go-bg:rgba(74,222,128,.15); --cau:#fbbf24; --cau-bg:rgba(251,191,36,.16);
     --nogo:#f87171; --nogo-bg:rgba(248,113,113,.15); --w80:#2dd4bf; --w120:#a78bfa; --tidefill:rgba(56,189,248,.12);
     --tw:#e879f9; --tw-bg:rgba(232,121,249,.15); --twshade:rgba(232,121,249,.10);
+    --hr-dh:#f472b6;
   }
 }
 * { box-sizing:border-box; }
@@ -1804,7 +1806,7 @@ const HR_STATIONS = [ // WQData LIVE parameter ids: id = water level rel. NAVD88
   { id: 146150, sal: 146135, name: 'Mill Creek', short: 'Mill Creek', color: '--w80', metres: true, lat: 41.933007, lon: -70.05762 },
   { id: 144804, sal: 144789, name: 'Dog Leg', short: 'Dog Leg', color: '--obs', lat: 41.93977, lon: -70.05349 },
   { id: 126425, sal: 126416, name: 'High Toss', short: 'High Toss', color: '--w120', lat: 41.944289, lon: -70.057332 },
-  { id: 148233, sal: 148218, name: 'Duck Harbor', short: 'Duck Harbor', color: '--rise', lat: 41.946987, lon: -70.05995 },
+  { id: 148233, sal: 148218, name: 'Duck Harbor', short: 'Duck Harbor', color: '--hr-dh', lat: 41.946987, lon: -70.05995 },
   { id: 144774, sal: 144759, name: 'Bound Brook Is. Rd.', short: 'Bound Brook', color: '--fall', lat: 41.953743, lon: -70.056934 },
 ];
 const hrCache = new Map();
