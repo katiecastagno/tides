@@ -94,6 +94,11 @@ details.opts summary { cursor:pointer; font-weight:600; }
 .tabs { display:flex; gap:4px; margin-bottom:6px; border-bottom:1px solid var(--border); }
 .tabs button { border:0; border-bottom:3px solid transparent; border-radius:0; background:none; padding:8px 12px; }
 .tabs button[aria-selected=true] { border-bottom-color:var(--accent); color:var(--accent); }
+.tabs { overflow-x:auto; }
+.tabs button { white-space:nowrap; }
+@media (max-width:440px) { .tabs button { padding:8px 7px; font-size:.86rem; } }
+#panel-hr [hidden] { display:none !important; }
+#hrChart, #hrSalChart { height:300px; }
 .nav { display:grid; grid-template-columns:auto 1fr auto; gap:8px; align-items:center; margin:8px 0; }
 .nav h2 { margin:0; text-align:center; font-size:1.15rem; }
 
@@ -159,14 +164,15 @@ tr.today .dw { color:var(--accent); }
 footer { margin-top:24px; font-size:.75rem; color:var(--muted); text-align:center; }
 
 /* Top-level view switch: Tides | Drone flight | Boat */
-.mode { display:grid; grid-template-columns:repeat(3, 1fr); gap:0; margin:0 0 14px; border:1px solid var(--border);
+.mode { display:grid; grid-template-columns:repeat(4, 1fr); gap:0; margin:0 0 14px; border:1px solid var(--border);
   border-radius:12px; overflow:hidden; background:var(--card); }
 .mode button { border:0; border-radius:0; min-height:48px; font-size:1.02rem; font-weight:700; color:var(--muted); background:transparent; }
 .mode button + button { border-left:1px solid var(--border); }
 .mode button[aria-selected=true] { background:var(--accent); color:var(--on-accent); }
-@media (max-width:440px) { .mode button { font-size:.88rem; padding:6px 4px; } }
-body:not(.mode-drone) .drone-only, body:not(.mode-boat) .boat-only,
-body.mode-drone .tides-only, body.mode-boat .tides-only { display:none !important; }
+@media (max-width:440px) { .mode button { font-size:.82rem; padding:6px 3px; line-height:1.15; } }
+body:not(.mode-drone) .drone-only, body:not(.mode-boat) .boat-only, body:not(.mode-hr) .hr-only,
+body.mode-drone .tides-only, body.mode-boat .tides-only, body.mode-hr .tides-only,
+body.mode-hr .controls, body.mode-hr #now { display:none !important; }
 body.mode-drone .controls, body.mode-boat .controls { grid-template-columns:1fr; }
 
 /* Boat survey windows */
@@ -264,6 +270,7 @@ table.wx { width:100%; border-collapse:separate; border-spacing:0; font-size:.86
     <button role="tab" data-m="tides">🌊 Tides</button>
     <button role="tab" data-m="drone">🚁 Drone</button>
     <button role="tab" data-m="boat">🚤 Boat</button>
+    <button role="tab" data-m="hr">🌿 Herring River</button>
   </div>
 
   <div class="controls">
@@ -320,6 +327,27 @@ table.wx { width:100%; border-collapse:separate; border-spacing:0; font-size:.86
     <div class="daylabel" id="daylabel"></div>
     <div class="chartbox"><div id="chart"></div><div id="chartMsg"></div></div>
     <div class="chips" id="chips"></div>
+  </section>
+
+  <section id="panel-hr" class="hr-only">
+    <div class="hbh">
+      <h3>Water levels <span class="sub">ft NAVD88 · provisional</span></h3>
+      <div class="seg" id="hrRange"><button data-r="day">Day</button><button data-r="week">Week</button><button data-r="month">Month</button></div>
+    </div>
+    <div id="hrNow"></div>
+    <div class="chartbox small"><div id="hrChart"></div><div id="hrChartMsg"></div></div>
+    <div id="hrSalWrap">
+      <h3>Salinity <span class="sub">PPT · provisional</span></h3>
+      <div id="hrSalMsg"></div>
+      <div class="chartbox small"><div id="hrSalChart"></div></div>
+    </div>
+    <div class="sub" id="hrNote"></div>
+    <div id="hrEmbed"></div>
+    <ul class="notes">
+      <li>Live, <b>provisional</b> data from the Herring River Real-time Observation Network (HeRRON) on <a href="https://www.wqdatalive.com/public/v3/820?dashboardId=328" target="_blank" rel="noopener">WQData LIVE</a>, shared by Friends of Herring River. It hasn't been reviewed or corrected and may have gaps or spikes. Cape Cod National Seashore curates the full dataset.</li>
+      <li>Dotted lines mark NOAA's <b>predicted</b> high (H) and low (L) times at Wellfleet harbor (station 8446613). NOAA doesn't publish NAVD88 predictions for Wellfleet, so only the times are compared, not the heights.</li>
+      <li><b>Salinity</b> is from each station's water-quality sonde (at CNR, the upstream sensor). Mill Creek reports water level in metres, which is converted to feet. A station is flagged <b>stale</b> when its last reading is more than 2 hours old.</li>
+    </ul>
   </section>
 
   <section id="panel-flight" class="drone-only">
@@ -1744,6 +1772,149 @@ async function renderBoatNow() {
     </div>`;
 }
 
+// ---------- Herring River (HeRRON) water levels from WQData LIVE ----------
+// WQData LIVE doesn't allow other websites to read its data (no CORS headers), so the page goes
+// through a tiny proxy (herron-proxy.js, a free Cloudflare Worker). Paste the Worker's URL here.
+// Until it's set (or if it fails), the panel shows the WQData LIVE dashboard embedded instead.
+const HERRON_PROXY = 'https://herron-proxy.kcastagno.workers.dev';
+const HERRON_DASH = 'https://www.wqdatalive.com/public/v3/820?dashboardId=328&panels%5B0%5D%5Bid%5D=7995&panels%5B0%5D%5Bparams%5D=145856%2C144804%2C144774%2C146150&panels%5B1%5D%5Bid%5D=7996&panels%5B1%5D%5Btab%5D=map';
+const HR_TZ = 'America/New_York';
+const HR_STATIONS = [ // WQData LIVE parameter ids: id = water level rel. NAVD88, sal = salinity (PPT)
+  { id: 145856, sal: 145841, name: 'CNR (Chequessett Neck Rd, upstream)', short: 'CNR', color: '--pred' },
+  { id: 146150, sal: 146135, name: 'Mill Creek', short: 'Mill Creek', color: '--w80', metres: true },
+  { id: 144804, sal: 144789, name: 'Dog Leg', short: 'Dog Leg', color: '--obs' },
+  { id: 126425, sal: 126416, name: 'High Toss', short: 'High Toss', color: '--w120' },
+  { id: 148233, sal: 148218, name: 'Duck Harbor', short: 'Duck Harbor', color: '--rise' },
+  { id: 144774, sal: 144759, name: 'Bound Brook Is. Rd.', short: 'Bound Brook', color: '--fall' },
+];
+const hrCache = new Map();
+function getHR(range) {
+  const hit = hrCache.get(range);
+  if (hit && Date.now() - hit.at < 5 * 60000) return hit.p;
+  const q = new URLSearchParams({ range, ids: HR_STATIONS.flatMap(s => [s.id, s.sal]).join(',') });
+  const p = fetch(HERRON_PROXY.replace(/\/$/, '') + '/?' + q)
+    .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then(j => {
+      if (j.error) throw new Error(typeof j.error === 'string' ? j.error : 'WQData LIVE error');
+      const byId = {};
+      for (const g of j.graphData || []) byId[g.paramId] = g;
+      const clean = (g, k = 1) => g ? g.data.filter(d => d[1] != null && isFinite(d[1])).map(d => ({ ms: d[0], v: d[1] * k })) : [];
+      return HR_STATIONS.map(s => {
+        const g = byId[s.id], k = s.metres || (g && g.unit === 'm') ? 3.28084 : 1;
+        return Object.assign({}, s, { pts: clean(g, k), sal: clean(byId[s.sal]) });
+      });
+    });
+  hrCache.set(range, { at: Date.now(), p });
+  p.catch(() => hrCache.delete(range));
+  return p;
+}
+function hrEmbed(show, why) {
+  $('hrEmbed').innerHTML = show
+    ? `<div class="obsw">${why} Showing the WQData LIVE dashboard below instead · <a href="${HERRON_DASH}" target="_blank" rel="noopener">open it full screen</a>.</div>
+       <iframe src="${HERRON_DASH}" title="HeRRON dashboard on WQData LIVE" loading="lazy" style="width:100%;height:900px;border:1px solid var(--border);border-radius:8px;background:#fff"></iframe>`
+    : '';
+}
+let hrTok = 0;
+async function renderHR() {
+  const tok = ++hrTok, range = state.hrRange;
+  for (const b of $('hrRange').querySelectorAll('button')) b.setAttribute('aria-pressed', b.dataset.r === range);
+  const msg = $('hrChartMsg'), chart = $('hrChart');
+  if (!HERRON_PROXY) {
+    $('hrNow').innerHTML = ''; $('hrNote').textContent = ''; msg.innerHTML = '';
+    $('hrChart').parentElement.hidden = true; $('hrRange').hidden = true; $('hrSalWrap').hidden = true;
+    hrEmbed(true, 'The live water-level and salinity charts need the HeRRON proxy URL set in the page (HERRON_PROXY).');
+    return;
+  }
+  $('hrChart').parentElement.hidden = false; $('hrRange').hidden = false; $('hrSalWrap').hidden = false;
+  msg.innerHTML = '<div class="loading">Loading Herring River data…</div>';
+  const nowMs = Date.now(), spanMs = { day: 1, week: 7, month: 30 }[range] * 86400000;
+  const wf = STATIONS.find(s => s.id === '8446613');
+  const today = stationNow(HR_TZ).date, days = Math.round(spanMs / 86400000);
+  let series, hilo = [];
+  try {
+    [series, hilo] = await Promise.all([getHR(range),
+      wf ? getHilo(wf.id, addDays(today, -days - 1), addDays(today, 1)).catch(() => []) : []]);
+  } catch (err) {
+    if (tok !== hrTok) return;
+    msg.innerHTML = ''; $('hrNow').innerHTML = ''; $('hrNote').textContent = '';
+    if (window.Plotly) { Plotly.purge(chart); Plotly.purge($('hrSalChart')); }
+    $('hrChart').parentElement.hidden = true; $('hrSalWrap').hidden = true;
+    hrEmbed(true, `Couldn't load HeRRON data through the proxy (${esc(err.message || err)}).`);
+    return;
+  }
+  if (tok !== hrTok) return;
+  hrEmbed(false);
+  msg.innerHTML = '';
+
+  // Latest reading per station: level with its 30-min trend, salinity, and a stale flag.
+  const whenTxt = ms => { const t = isoLocal(ms, HR_TZ); return (t.slice(0, 10) === today ? '' : `${WD[weekday(t.slice(0, 10))]} ${+t.slice(8, 10)} `) + fmtShort(t); };
+  const rows = series.map(s => {
+    const last = s.pts[s.pts.length - 1], lastS = s.sal[s.sal.length - 1];
+    const dot = `<td style="text-align:left"><span style="color:var(${s.color})">●</span> ${esc(s.name)}</td>`;
+    if (!last && !lastS) return `<tr class="past">${dot}<td class="muted" colspan="4">no data in this period</td></tr>`;
+    let lvl = '<td class="muted">–</td><td></td>';
+    if (last) {
+      const prev = [...s.pts].reverse().find(p => last.ms - p.ms >= 25 * 60000);
+      const d = prev ? last.v - prev.v : 0;
+      const trend = !prev || Math.abs(d) < 0.03 ? '<span class="muted">→ steady</span>'
+        : d > 0 ? `<span style="color:var(--rise)">↑ rising</span>` : `<span style="color:var(--fall)">↓ falling</span>`;
+      lvl = `<td><b>${last.v.toFixed(2)}</b></td><td>${trend}</td>`;
+    }
+    const sal = lastS ? `<td><b>${lastS.v.toFixed(1)}</b></td>` : '<td class="muted">–</td>';
+    const lastMs = Math.max(last ? last.ms : 0, lastS ? lastS.ms : 0), stale = nowMs - lastMs > 2 * 3600000;
+    return `<tr${stale ? ' class="past"' : ''}>${dot}${lvl}${sal}<td>${whenTxt(lastMs)}${stale ? ' <b style="color:var(--cau)">stale</b>' : ''}</td></tr>`;
+  });
+  $('hrNow').innerHTML = `<table class="wx"><thead><tr><th style="text-align:left">Station</th><th>Level<br>ft NAVD88</th><th>Trend<br>30 min</th><th>Salinity<br>PPT</th><th>Last reading</th></tr></thead><tbody>${rows.join('')}</tbody></table>`;
+  const noSal = series.some(x => x.pts.length) && !series.some(x => x.sal.length);
+
+  if (!window.Plotly) { msg.innerHTML = '<div class="err">The chart library didn\'t load.</div>'; return; }
+  const x0ms = nowMs - spanMs;
+  const traces = series.filter(s => s.pts.length).map(s => ({
+    x: s.pts.map(p => isoLocal(p.ms, HR_TZ)), y: s.pts.map(p => +p.v.toFixed(3)), mode: 'lines', name: s.short,
+    line: { color: cssVar(s.color), width: s.id === 145856 ? 2.5 : 1.6 },
+    hovertemplate: `${s.short}: %{y:.2f} ft<extra></extra>`,
+  }));
+  const shapes = [], annotations = [];
+  const x0 = isoLocal(x0ms, HR_TZ), x1 = isoLocal(nowMs, HR_TZ);
+  for (const p of hilo) {
+    if (p.t < x0 || p.t > x1) continue;
+    shapes.push({ type: 'line', xref: 'x', yref: 'paper', x0: p.t, x1: p.t, y0: 0, y1: 1,
+      line: { color: cssVar(isHigh(p) ? '--pred' : '--muted'), width: 1, dash: 'dot' } });
+    if (range !== 'month') annotations.push({ x: p.t, y: 1, xref: 'x', yref: 'paper', yanchor: 'bottom', showarrow: false,
+      text: isHigh(p) ? 'H' : 'L', font: { size: 10, color: cssVar('--muted') } });
+  }
+  Plotly.react(chart, traces, {
+    paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)',
+    font: { color: cssVar('--text'), family: 'system-ui, -apple-system, sans-serif' },
+    margin: { l: 44, r: 10, t: 28, b: 36 }, height: 300,
+    xaxis: { range: [x0, x1], tickformat: range === 'day' ? '%-I %p' : '%b %-d', gridcolor: cssVar('--border'), fixedrange: true },
+    yaxis: { title: { text: 'ft NAVD88' }, gridcolor: cssVar('--border'), zerolinecolor: cssVar('--muted'), fixedrange: true },
+    legend: { orientation: 'h', x: 0, y: -0.18 },
+    hovermode: 'x unified', shapes, annotations,
+  }, { displayModeBar: false, responsive: true });
+
+  // Salinity chart, same time axis and NOAA high/low markers.
+  const salTraces = series.filter(s => s.sal.length).map(s => ({
+    x: s.sal.map(p => isoLocal(p.ms, HR_TZ)), y: s.sal.map(p => +p.v.toFixed(2)), mode: 'lines', name: s.short,
+    line: { color: cssVar(s.color), width: s.id === 145856 ? 2.5 : 1.6 },
+    hovertemplate: `${s.short}: %{y:.1f} PPT<extra></extra>`,
+  }));
+  $('hrSalMsg').innerHTML = noSal
+    ? '<div class="obsw">No salinity came back from the proxy. Redeploy the Worker with the latest herron-proxy.js, which allows the salinity sensors.</div>'
+    : salTraces.length ? '' : '<div class="loading">No salinity data in this period.</div>';
+  Plotly.react($('hrSalChart'), salTraces, {
+    paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)',
+    font: { color: cssVar('--text'), family: 'system-ui, -apple-system, sans-serif' },
+    margin: { l: 44, r: 10, t: 28, b: 36 }, height: 300,
+    xaxis: { range: [x0, x1], tickformat: range === 'day' ? '%-I %p' : '%b %-d', gridcolor: cssVar('--border'), fixedrange: true },
+    yaxis: { title: { text: 'PPT' }, rangemode: 'tozero', gridcolor: cssVar('--border'), fixedrange: true },
+    legend: { orientation: 'h', x: 0, y: -0.18 },
+    hovermode: 'x unified', shapes, annotations,
+  }, { displayModeBar: false, responsive: true });
+  const nextH = hilo.find(p => isHigh(p) && p.t > x1);
+  $('hrNote').innerHTML = `Updated ${fmtShort(x1)} · data every 6 min, refreshed while this tab is open${nextH ? ` · next Wellfleet high (NOAA) ${fmtShort(nextH.t)}${nextH.t.slice(0, 10) !== today ? ' ' + WD[weekday(nextH.t.slice(0, 10))] : ''}` : ''} · <a href="${HERRON_DASH}" target="_blank" rel="noopener">full HeRRON dashboard</a>`;
+}
+
 // Night shading plus separate (tinted) civil-twilight bands, for both graphs.
 function darkShapes(day, sun, civ, x0, x1) {
   const band = (a, b, color) => ({ type: 'rect', xref: 'x', yref: 'paper', y0: 0, y1: 1, x0: a, x1: b, fillcolor: color, line: { width: 0 }, layer: 'below' });
@@ -1756,17 +1927,19 @@ function darkShapes(day, sun, civ, x0, x1) {
 
 // Switch between the tide dashboard and the drone flight view.
 // Tides is the default; the last choice is remembered, and #drone / #tides links open a view directly.
-const MODES = ['tides', 'drone', 'boat'];
+const MODES = ['tides', 'drone', 'boat', 'hr'];
 function setMode(m) {
   state.mode = MODES.includes(m) ? m : 'tides';
   store.set('mode', state.mode);
   document.body.classList.toggle('mode-drone', state.mode === 'drone');
   document.body.classList.toggle('mode-boat', state.mode === 'boat');
+  document.body.classList.toggle('mode-hr', state.mode === 'hr');
   for (const b of $('mode').querySelectorAll('button')) b.setAttribute('aria-selected', b.dataset.m === state.mode);
-  $('h1').textContent = { tides: '🌊 Tide Dashboard', drone: '🚁 Drone Flight Conditions', boat: '🚤 Boat Survey Windows' }[state.mode];
+  $('h1').textContent = { tides: '🌊 Tide Dashboard', drone: '🚁 Drone Flight Conditions', boat: '🚤 Boat Survey Windows', hr: '🌿 Herring River' }[state.mode];
   try { history.replaceState(null, '', '#' + state.mode); } catch (e) {}
   if (state.mode === 'drone') { renderFlight(); renderFlightNow(); }
   else if (state.mode === 'boat') { renderBoat(); renderBoatNow(); }
+  else if (state.mode === 'hr') renderHR();
   else {
     if (state.tab === 'day') renderDay();
     if (map) setTimeout(() => map.invalidateSize(), 0);
@@ -1823,6 +1996,7 @@ function init() {
   state.alt = [80, 120].includes(store.get('alt', 120)) ? store.get('alt', 120) : 120;
   state.tideF = store.get('tideF', 'any') === 'low' ? 'low' : 'any';
   state.tab = 'month';
+  state.hrRange = ['day', 'week', 'month'].includes(store.get('hrRange', 'day')) ? store.get('hrRange', 'day') : 'day';
   const t = stationNow(station().tz).date;
   [state.y, state.m] = parseIso(t);
   state.day = t;
@@ -1853,6 +2027,12 @@ function init() {
   $('dayInput').onchange = e => { if (e.target.value) setDay(e.target.value); };
   $('tab-month').onclick = () => showTab('month');
   $('tab-day').onclick = () => showTab('day');
+  $('hrRange').onclick = e => {
+    const b = e.target.closest('button[data-r]'); if (!b) return;
+    state.hrRange = b.dataset.r; store.set('hrRange', state.hrRange); renderHR();
+  };
+  // HeRRON reports every 6 minutes; refresh while the tab is open.
+  setInterval(() => { if (state.mode === 'hr' && !document.hidden) renderHR(); }, 6 * 60000);
 
   // Drone controls
   $('mode').onclick = e => { const b = e.target.closest('button[data-m]'); if (b && b.dataset.m !== state.mode) { setMode(b.dataset.m); window.scrollTo({ top: 0 }); } };
@@ -1947,10 +2127,10 @@ function init() {
   setMode(state.mode);
   const tick = () => { renderNow(); renderFlightNow(); renderBoatNow(); };
   setInterval(tick, 60000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { tick(); if (state.mode === 'drone') renderFlight(); if (state.mode === 'boat') renderBoat(); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { tick(); if (state.mode === 'drone') renderFlight(); if (state.mode === 'boat') renderBoat(); if (state.mode === 'hr') renderHR(); } });
   if (window.matchMedia) {
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    if (mq.addEventListener) mq.addEventListener('change', () => { if (state.tab === 'day') renderDay(); if (state.mode === 'drone') renderFlight(); if (state.mode === 'boat') renderBoat(); });
+    if (mq.addEventListener) mq.addEventListener('change', () => { if (state.tab === 'day') renderDay(); if (state.mode === 'hr') renderHR(); if (state.mode === 'drone') renderFlight(); if (state.mode === 'boat') renderBoat(); });
   }
 }
 
